@@ -107,7 +107,8 @@ Manage domains from the menu bar — no terminal, no sudo:
   host (`status.corp.io`), or a wildcard (`*.dev.corp.io`).
 
 Behind the scenes this is still `~/.config/lanfirst/config.yaml`, which the daemon reloads on
-save. The annotated [`config.example.yaml`](./config.example.yaml) documents every field; each
+save. Changing `listen` or `health` makes the daemon exit and launchd restart it with the new
+settings, which takes a few seconds. The annotated [`config.example.yaml`](./config.example.yaml) documents every field; each
 entry is:
 
 ```yaml
@@ -133,6 +134,8 @@ dig @127.0.0.1 -p 5354 app.example.com        # -> 192.168.1.10, ttl ~5
 dscacheutil -q host -a name app.example.com
 
 # Off-VPN, within ~5–10s the same query returns the public IP (forwarded upstream).
+# Back on VPN, the internal IP returns after `health.up_after` good probes in a row
+# (default 2, so ~10–15s). Each switch is logged to ~/.config/lanfirst/daemon.log.
 
 # Resolution survives quitting the menu-bar app (daemon keeps running):
 launchctl list | grep lanfirst

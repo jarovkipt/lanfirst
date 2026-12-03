@@ -3,10 +3,16 @@
 // The query path must never block on a probe: off-VPN a connect to an RFC1918
 // address stalls until timeout, which would hang DNS resolution. Callers read
 // the cached state only; probing happens in a background loop.
+//
+// Transitions lean toward the fallback: one failed probe marks a target down at
+// once (so leaving the LAN is never slower), but a target that went down must
+// pass upAfter consecutive probes before it is marked up again (so a flaky link
+// does not flap between LAN and public mode).
 package health
 
 import (
 	"fmt"
+	"log"
 	"net"
 	"sync"
 	"time"
@@ -23,18 +29,27 @@ func (t Target) addr() string { return net.JoinHostPort(t.IP, fmt.Sprint(t.Port)
 // Checker tracks reachability of a set of targets.
 type Checker struct {
 	timeout time.Duration
+	upAfter int
 
 	mu      sync.RWMutex
 	targets map[Target]struct{}
-	up      map[Target]bool
+	up      map[Target]bool // absent = never probed (reads as down)
+	streak  map[Target]int  // consecutive successful probes while down
 }
 
-// New returns a Checker probing with the given dial timeout.
-func New(timeout time.Duration) *Checker {
+// New returns a Checker probing with the given dial timeout. A target that is
+// down needs upAfter consecutive successful probes to come back up (minimum 1).
+// A target's very first probe sets its state directly.
+func New(timeout time.Duration, upAfter int) *Checker {
+	if upAfter < 1 {
+		upAfter = 1
+	}
 	return &Checker{
 		timeout: timeout,
+		upAfter: upAfter,
 		targets: make(map[Target]struct{}),
 		up:      make(map[Target]bool),
+		streak:  make(map[Target]int),
 	}
 }
 
@@ -52,6 +67,7 @@ func (c *Checker) SetTargets(ts []Target) {
 	for t := range c.up {
 		if _, ok := next[t]; !ok {
 			delete(c.up, t)
+			delete(c.streak, t)
 		}
 	}
 }
@@ -104,12 +120,42 @@ func (c *Checker) probeAll() {
 	wg.Wait()
 
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	for t, ok := range results {
 		if _, still := c.targets[t]; still {
-			c.up[t] = ok
+			c.record(t, ok)
 		}
 	}
-	c.mu.Unlock()
+}
+
+// record applies one probe result to t's state. Caller holds c.mu.
+func (c *Checker) record(t Target, ok bool) {
+	was, known := c.up[t]
+	next := was
+	switch {
+	case !ok:
+		next = false
+		c.streak[t] = 0
+	case !known || was:
+		next = true // first probe, or already up
+	default:
+		c.streak[t]++
+		next = c.streak[t] >= c.upAfter
+	}
+	if next {
+		c.streak[t] = 0
+	}
+	c.up[t] = next
+	if !known || next != was {
+		log.Printf("target %s %s", t.addr(), upDown(next))
+	}
+}
+
+func upDown(up bool) string {
+	if up {
+		return "up"
+	}
+	return "down"
 }
 
 // probe returns true if a TCP connection to addr succeeds within timeout.

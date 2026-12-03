@@ -11,8 +11,10 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/jarovkipt/lanfirst/internal/config"
 	"github.com/jarovkipt/lanfirst/internal/health"
@@ -38,7 +40,7 @@ func main() {
 		log.Fatalf("load config: %v", err)
 	}
 
-	checker := health.New(cfg.Health.Timeout)
+	checker := health.New(cfg.Health.Timeout, cfg.Health.UpAfter)
 	checker.SetTargets(targetsOf(cfg))
 
 	upstream := resolver.DiscoverUpstreams(cfg.Listen, cfg.Upstream)
@@ -58,6 +60,19 @@ func main() {
 	go mustServe(tcp)
 	log.Printf("lanfirstd listening on %s, upstream=%v", cfg.Listen, upstream)
 
+	// restart is signalled when the config changes a setting fixed at startup.
+	// main then shuts down cleanly and exits; launchd (KeepAlive) starts a fresh
+	// daemon that binds the new listen address / probe cadence.
+	restart := make(chan struct{}, 1)
+	requestRestart := func(nc *config.Config) {
+		log.Printf("listen/health settings changed (listen %s -> %s); exiting so launchd restarts with them",
+			cfg.Listen, nc.Listen)
+		select {
+		case restart <- struct{}{}:
+		default:
+		}
+	}
+
 	// Config watcher: reload entries/targets/upstreams on file change.
 	var reloadMu sync.Mutex
 	reload := func() {
@@ -66,6 +81,10 @@ func main() {
 		nc, err := config.Load(*cfgPath)
 		if err != nil {
 			log.Printf("reload skipped: %v", err)
+			return
+		}
+		if needsRestart(cfg, nc) {
+			requestRestart(nc)
 			return
 		}
 		checker.SetTargets(targetsOf(nc))
@@ -98,11 +117,36 @@ func main() {
 		if err := config.Save(*cfgPath, c); err != nil {
 			return err
 		}
+		if needsRestart(cfg, c) {
+			requestRestart(c)
+			return nil
+		}
 		checker.SetTargets(targetsOf(c))
 		res.Update(c, resolver.DiscoverUpstreams(c.Listen, c.Upstream))
 		log.Printf("config mutated: %d entries", len(c.Entries))
 		return nil
 	}
+
+	// Upstream refresh: the system's DNS servers change with the network (Wi-Fi,
+	// VPN), and the daemon may have started before the network was up. Re-run
+	// discovery periodically so forwarding follows the current network.
+	go func() {
+		t := time.NewTicker(upstreamRefresh)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+			}
+			reloadMu.Lock()
+			c, err := config.Load(*cfgPath)
+			if err == nil {
+				refreshUpstream(res, c)
+			}
+			reloadMu.Unlock()
+		}
+	}()
 
 	// Control socket for the menu-bar app.
 	go func() {
@@ -163,10 +207,34 @@ func main() {
 	// Wait for termination.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
+	select {
+	case <-sig:
+	case <-restart:
+	}
 	close(stop)
 	_ = udp.Shutdown()
 	_ = tcp.Shutdown()
+}
+
+// needsRestart reports whether nc changes a setting that is applied only at
+// startup: the DNS listen sockets and the health-check cadence. Reloading in
+// place would leave the daemon on the old port while resolverd points
+// /etc/resolver at the new one, breaking every configured domain.
+func needsRestart(running, nc *config.Config) bool {
+	return running.Listen != nc.Listen || running.Health != nc.Health
+}
+
+// upstreamRefresh is how often the system upstreams are re-discovered.
+const upstreamRefresh = 30 * time.Second
+
+// refreshUpstream re-discovers upstreams for c and swaps them in if they changed.
+func refreshUpstream(res *resolver.Resolver, c *config.Config) {
+	next := resolver.DiscoverUpstreams(c.Listen, c.Upstream)
+	if slices.Equal(next, res.Upstream()) {
+		return
+	}
+	res.SetUpstream(next)
+	log.Printf("upstream changed: %v", next)
 }
 
 func status(res *resolver.Resolver) ipc.Response {

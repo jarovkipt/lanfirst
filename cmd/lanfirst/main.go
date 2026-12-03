@@ -73,7 +73,7 @@ func menuItems() []menuet.MenuItem {
 			Text:    toggleLabel(resp.Enabled),
 			Clicked: func() { toggle(resp.Enabled) },
 		},
-		menuet.MenuItem{Text: "Reload config", Clicked: func() { _, _ = ipc.Call(ipc.SocketPath(), ipc.CmdReload) }},
+		menuet.MenuItem{Text: "Reload config", Clicked: func() { sendCommand(ipc.CmdReload) }},
 		menuet.MenuItem{Type: menuet.Separator},
 		menuet.MenuItem{Text: "App: " + version.String()},
 		menuet.MenuItem{Text: "Daemon: " + daemonVersion(resp)},
@@ -352,7 +352,20 @@ func toggle(enabled bool) {
 	if enabled {
 		cmd = ipc.CmdDisable
 	}
-	_, _ = ipc.Call(ipc.SocketPath(), cmd)
+	sendCommand(cmd)
+}
+
+// sendCommand sends a bare command to the daemon and shows any failure,
+// instead of the click silently doing nothing.
+func sendCommand(cmd string) {
+	resp, err := ipc.Call(ipc.SocketPath(), cmd)
+	if err != nil {
+		notifyErr(fmt.Sprintf("Daemon unreachable: %v", err))
+		return
+	}
+	if !resp.OK {
+		notifyErr(resp.Error)
+	}
 }
 
 func toggleLabel(enabled bool) string {

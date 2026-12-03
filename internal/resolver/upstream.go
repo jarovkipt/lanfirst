@@ -25,13 +25,17 @@ func parseIP4(s string) net.IP {
 // down to our own ttl so the OS resolver cache releases public-mode answers as
 // quickly as LAN-mode ones — otherwise toggling routing back on stalls until the
 // upstream TTL expires.
+//
+// The query goes upstream over the same transport the client used. A UDP client
+// gets a truncated (TC) answer passed through and retries over TCP itself; that
+// TCP retry is then forwarded over TCP, so large answers arrive complete.
 func (r *Resolver) forward(w dns.ResponseWriter, req *dns.Msg) {
 	r.mu.RLock()
 	ups := append([]string(nil), r.upstream...)
 	ttl := r.ttl
 	r.mu.RUnlock()
 
-	c := &dns.Client{Timeout: 3 * time.Second}
+	c := &dns.Client{Net: clientNet(w), Timeout: 3 * time.Second}
 	for _, up := range ups {
 		resp, _, err := c.Exchange(req, up)
 		if err == nil && resp != nil {
@@ -44,6 +48,14 @@ func (r *Resolver) forward(w dns.ResponseWriter, req *dns.Msg) {
 	fail := new(dns.Msg)
 	fail.SetRcode(req, dns.RcodeServerFailure)
 	_ = w.WriteMsg(fail)
+}
+
+// clientNet returns "tcp" when the query arrived over TCP, else "udp".
+func clientNet(w dns.ResponseWriter) string {
+	if a := w.RemoteAddr(); a != nil && a.Network() == "tcp" {
+		return "tcp"
+	}
+	return "udp"
 }
 
 // clampTTL lowers the TTL of every record in msg to at most max, so a forwarded

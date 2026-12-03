@@ -43,6 +43,20 @@ func (r *Resolver) Update(c *config.Config, upstream []string) {
 	r.upstream = upstream
 }
 
+// SetUpstream swaps only the upstream list (used when the network changes).
+func (r *Resolver) SetUpstream(upstream []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.upstream = upstream
+}
+
+// Upstream returns a copy of the current upstream list.
+func (r *Resolver) Upstream() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]string(nil), r.upstream...)
+}
+
 // SetEnabled toggles LAN routing. When disabled, queries are forwarded upstream.
 func (r *Resolver) SetEnabled(v bool) { r.enabled.Store(v) }
 
