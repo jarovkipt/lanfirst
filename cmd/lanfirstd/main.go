@@ -11,8 +11,10 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/jarovkipt/lanfirst/internal/config"
 	"github.com/jarovkipt/lanfirst/internal/health"
@@ -125,6 +127,27 @@ func main() {
 		return nil
 	}
 
+	// Upstream refresh: the system's DNS servers change with the network (Wi-Fi,
+	// VPN), and the daemon may have started before the network was up. Re-run
+	// discovery periodically so forwarding follows the current network.
+	go func() {
+		t := time.NewTicker(upstreamRefresh)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+			}
+			reloadMu.Lock()
+			c, err := config.Load(*cfgPath)
+			if err == nil {
+				refreshUpstream(res, c)
+			}
+			reloadMu.Unlock()
+		}
+	}()
+
 	// Control socket for the menu-bar app.
 	go func() {
 		err := ipc.Serve(ipc.SocketPath(), func(req ipc.Request) ipc.Response {
@@ -199,6 +222,19 @@ func main() {
 // /etc/resolver at the new one, breaking every configured domain.
 func needsRestart(running, nc *config.Config) bool {
 	return running.Listen != nc.Listen || running.Health != nc.Health
+}
+
+// upstreamRefresh is how often the system upstreams are re-discovered.
+const upstreamRefresh = 30 * time.Second
+
+// refreshUpstream re-discovers upstreams for c and swaps them in if they changed.
+func refreshUpstream(res *resolver.Resolver, c *config.Config) {
+	next := resolver.DiscoverUpstreams(c.Listen, c.Upstream)
+	if slices.Equal(next, res.Upstream()) {
+		return
+	}
+	res.SetUpstream(next)
+	log.Printf("upstream changed: %v", next)
 }
 
 func status(res *resolver.Resolver) ipc.Response {
