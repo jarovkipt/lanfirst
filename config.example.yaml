@@ -1,7 +1,7 @@
 # lanfirst daemon config. Copy to ~/.config/lanfirst/config.yaml and edit.
 # The daemon watches this file and reloads on save.
 
-listen: "127.0.0.1:5354"   # high port so the daemon needs no root
+listen: "127.0.0.1:5354"   # high port so the daemon needs no root; host must be 127.0.0.1
 
 health:
   interval: 5s             # how often each internal target is probed
@@ -18,7 +18,7 @@ upstream: []
 
 entries:
   - pattern: "*.example.com"   # wildcard covers apex + all subdomains
-    target: "192.168.1.10"      # internal reverse proxy
+    target: "192.168.1.10"      # internal reverse proxy (IPv4 address)
     port: 443                    # port used for the health-check
     except:                      # optional: hostnames under the wildcard kept on
       - "public.example.com"     # public DNS (never routed to the LAN target).

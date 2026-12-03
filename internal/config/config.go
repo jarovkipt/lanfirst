@@ -85,15 +85,90 @@ func (c *Config) applyDefaults() {
 }
 
 func (c *Config) validate() error {
-	for _, e := range c.Entries {
-		if e.Pattern == "" {
-			return fmt.Errorf("entry with empty pattern")
-		}
-		if e.Target == "" {
-			return fmt.Errorf("entry %q has empty target", e.Pattern)
+	host, _, err := net.SplitHostPort(c.Listen)
+	if err != nil {
+		return fmt.Errorf("invalid listen %q: %w", c.Listen, err)
+	}
+	if _, err := c.ListenPort(); err != nil {
+		return err
+	}
+	// lanfirst-resolverd always writes "nameserver 127.0.0.1" into /etc/resolver,
+	// so the daemon must be reachable there.
+	switch host {
+	case "127.0.0.1", "0.0.0.0", "":
+	default:
+		return fmt.Errorf("invalid listen %q: host must be 127.0.0.1 (the /etc/resolver files point there)", c.Listen)
+	}
+	for i := range c.Entries {
+		normaliseEntry(&c.Entries[i])
+		if err := validateEntry(c.Entries[i]); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// normaliseName trims whitespace and a trailing dot and lowercases, so patterns
+// and exceptions compare the way resolver.matchPattern matches.
+func normaliseName(s string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "."))
+}
+
+// normaliseEntry canonicalises an entry in place (pattern, target, exceptions).
+func normaliseEntry(e *Entry) {
+	e.Pattern = normaliseName(e.Pattern)
+	e.Target = strings.TrimSpace(e.Target)
+	for i := range e.Except {
+		e.Except[i] = normaliseName(e.Except[i])
+	}
+}
+
+// validateEntry checks a normalised entry: the match pattern and exceptions are
+// hostnames (optionally "*."-prefixed), the internal target is an IPv4 address
+// (A answers carry only IPv4), and the health-check port is a valid TCP port.
+func validateEntry(e Entry) error {
+	if e.Pattern == "" {
+		return fmt.Errorf("entry with empty pattern")
+	}
+	if !validPattern(e.Pattern) {
+		return fmt.Errorf("entry %q: pattern must be a hostname, optionally starting with \"*.\"", e.Pattern)
+	}
+	if e.Target == "" {
+		return fmt.Errorf("entry %q has empty target", e.Pattern)
+	}
+	if ip := net.ParseIP(e.Target); ip == nil || ip.To4() == nil {
+		return fmt.Errorf("entry %q: target %q must be an IPv4 address", e.Pattern, e.Target)
+	}
+	if e.Port < 1 || e.Port > 65535 {
+		return fmt.Errorf("entry %q: port %d out of range 1-65535", e.Pattern, e.Port)
+	}
+	for _, ex := range e.Except {
+		if !validPattern(ex) {
+			return fmt.Errorf("entry %q: exception %q must be a hostname, optionally starting with \"*.\"", e.Pattern, ex)
+		}
+	}
+	return nil
+}
+
+// validPattern reports whether s is a lowercase hostname, optionally prefixed by
+// "*.": dot-separated labels of [a-z0-9-], each 1-63 chars, not starting or
+// ending with '-'.
+func validPattern(s string) bool {
+	s = strings.TrimPrefix(s, "*.")
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ResolverDomains returns the distinct parent domains to route to lanfirst, one
@@ -131,17 +206,15 @@ func (c *Config) ListenPort() (int, error) {
 	return port, nil
 }
 
-// AddEntry appends a resolver entry after applying defaults and validating it.
-// It rejects a pattern that already exists (dedupe by pattern).
+// AddEntry appends a resolver entry after normalising, applying defaults and
+// validating it. It rejects a pattern that already exists (dedupe by pattern).
 func (c *Config) AddEntry(e Entry) error {
 	if e.Port == 0 {
 		e.Port = 443
 	}
-	if e.Pattern == "" {
-		return fmt.Errorf("entry with empty pattern")
-	}
-	if e.Target == "" {
-		return fmt.Errorf("entry %q has empty target", e.Pattern)
+	normaliseEntry(&e)
+	if err := validateEntry(e); err != nil {
+		return err
 	}
 	for _, ex := range c.Entries {
 		if ex.Pattern == e.Pattern {
@@ -155,6 +228,7 @@ func (c *Config) AddEntry(e Entry) error {
 // RemoveEntry drops the entry with the given pattern, returning whether one was
 // removed.
 func (c *Config) RemoveEntry(pattern string) bool {
+	pattern = normaliseName(pattern)
 	for i, e := range c.Entries {
 		if e.Pattern == pattern {
 			c.Entries = append(c.Entries[:i], c.Entries[i+1:]...)
@@ -170,15 +244,19 @@ func (c *Config) RemoveEntry(pattern string) bool {
 // qualifyException). It errors if no such entry exists or the exception is already
 // present.
 func (c *Config) AddException(pattern, except string) error {
-	except = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(except), "."))
+	except = normaliseName(except)
 	if except == "" {
 		return fmt.Errorf("empty exception")
 	}
+	pattern = normaliseName(pattern)
 	for i := range c.Entries {
 		if c.Entries[i].Pattern != pattern {
 			continue
 		}
 		except = qualifyException(c.Entries[i].Pattern, except)
+		if !validPattern(except) {
+			return fmt.Errorf("exception %q must be a hostname, optionally starting with \"*.\"", except)
+		}
 		for _, ex := range c.Entries[i].Except {
 			if ex == except {
 				return fmt.Errorf("exception %q already exists for %q", except, pattern)
@@ -215,7 +293,8 @@ func qualifyException(pattern, except string) string {
 // RemoveException drops an exception from the entry with the given pattern,
 // returning whether one was removed. It errors only if the entry is missing.
 func (c *Config) RemoveException(pattern, except string) (bool, error) {
-	except = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(except), "."))
+	except = normaliseName(except)
+	pattern = normaliseName(pattern)
 	for i := range c.Entries {
 		if c.Entries[i].Pattern != pattern {
 			continue
