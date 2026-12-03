@@ -107,7 +107,8 @@ Manage domains from the menu bar — no terminal, no sudo:
   host (`status.corp.io`), or a wildcard (`*.dev.corp.io`).
 
 Behind the scenes this is still `~/.config/lanfirst/config.yaml`, which the daemon reloads on
-save. The annotated [`config.example.yaml`](./config.example.yaml) documents every field; each
+save. Changing `listen` or `health` makes the daemon exit and launchd restart it with the new
+settings, which takes a few seconds. The annotated [`config.example.yaml`](./config.example.yaml) documents every field; each
 entry is:
 
 ```yaml

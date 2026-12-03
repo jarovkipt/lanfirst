@@ -58,6 +58,19 @@ func main() {
 	go mustServe(tcp)
 	log.Printf("lanfirstd listening on %s, upstream=%v", cfg.Listen, upstream)
 
+	// restart is signalled when the config changes a setting fixed at startup.
+	// main then shuts down cleanly and exits; launchd (KeepAlive) starts a fresh
+	// daemon that binds the new listen address / probe cadence.
+	restart := make(chan struct{}, 1)
+	requestRestart := func(nc *config.Config) {
+		log.Printf("listen/health settings changed (listen %s -> %s); exiting so launchd restarts with them",
+			cfg.Listen, nc.Listen)
+		select {
+		case restart <- struct{}{}:
+		default:
+		}
+	}
+
 	// Config watcher: reload entries/targets/upstreams on file change.
 	var reloadMu sync.Mutex
 	reload := func() {
@@ -66,6 +79,10 @@ func main() {
 		nc, err := config.Load(*cfgPath)
 		if err != nil {
 			log.Printf("reload skipped: %v", err)
+			return
+		}
+		if needsRestart(cfg, nc) {
+			requestRestart(nc)
 			return
 		}
 		checker.SetTargets(targetsOf(nc))
@@ -97,6 +114,10 @@ func main() {
 		}
 		if err := config.Save(*cfgPath, c); err != nil {
 			return err
+		}
+		if needsRestart(cfg, c) {
+			requestRestart(c)
+			return nil
 		}
 		checker.SetTargets(targetsOf(c))
 		res.Update(c, resolver.DiscoverUpstreams(c.Listen, c.Upstream))
@@ -163,10 +184,21 @@ func main() {
 	// Wait for termination.
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
+	select {
+	case <-sig:
+	case <-restart:
+	}
 	close(stop)
 	_ = udp.Shutdown()
 	_ = tcp.Shutdown()
+}
+
+// needsRestart reports whether nc changes a setting that is applied only at
+// startup: the DNS listen sockets and the health-check cadence. Reloading in
+// place would leave the daemon on the old port while resolverd points
+// /etc/resolver at the new one, breaking every configured domain.
+func needsRestart(running, nc *config.Config) bool {
+	return running.Listen != nc.Listen || running.Health != nc.Health
 }
 
 func status(res *resolver.Resolver) ipc.Response {
