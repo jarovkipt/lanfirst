@@ -99,7 +99,7 @@ func (c *Config) validate() error {
 	// lanfirst-resolverd always writes "nameserver 127.0.0.1" into /etc/resolver,
 	// so the daemon must be reachable there.
 	switch host {
-	case "127.0.0.1", "0.0.0.0", "":
+	case "127.0.0.1", "localhost", "0.0.0.0", "":
 	default:
 		return fmt.Errorf("invalid listen %q: host must be 127.0.0.1 (the /etc/resolver files point there)", c.Listen)
 	}

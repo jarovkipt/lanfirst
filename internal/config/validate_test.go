@@ -65,6 +65,7 @@ func TestLoadValidation(t *testing.T) {
 	}{
 		{"ok", "entries:\n  - pattern: \"*.Corp.io\"\n    target: 10.0.0.5\n", ""},
 		{"wildcard listen ok", "listen: \"0.0.0.0:5354\"\n", ""},
+		{"localhost listen ok", "listen: \"localhost:5354\"\n", ""},
 		{"listen other host", "listen: \"192.168.1.2:5354\"\n", "host must be 127.0.0.1"},
 		{"listen no port", "listen: \"127.0.0.1\"\n", "invalid listen"},
 		{"hostname target", "entries:\n  - pattern: a.io\n    target: proxy.local\n", "must be an IPv4"},
