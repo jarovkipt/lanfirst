@@ -11,10 +11,10 @@ func TestMatchPattern(t *testing.T) {
 		pattern, name string
 		want          bool
 	}{
-		{"*.example.com", "example.com", true},        // apex
-		{"*.example.com", "app.example.com", true},    // subdomain
-		{"*.example.com", "a.b.example.com", true},    // deep subdomain
-		{"*.example.com", "notexample.com", false},    // suffix trap
+		{"*.example.com", "example.com", true},     // apex
+		{"*.example.com", "app.example.com", true}, // subdomain
+		{"*.example.com", "a.b.example.com", true}, // deep subdomain
+		{"*.example.com", "notexample.com", false}, // suffix trap
 		{"*.example.com", "example.com.evil.com", false},
 		{"app.example.internal", "app.example.internal", true}, // exact
 		{"app.example.internal", "other.example.internal", false},
@@ -50,11 +50,11 @@ func TestMatchLockedExceptions(t *testing.T) {
 		wantMatch   bool
 		wantPattern string
 	}{
-		{"app.plshackme.com", true, "*.plshackme.com"},  // matches, not excepted -> LAN
-		{"public.plshackme.com", false, ""},             // exact exception -> forwarded
-		{"api.dev.plshackme.com", false, ""},            // wildcard exception -> forwarded
-		{"dev.plshackme.com", false, ""},                // apex of "*.dev..." exception -> forwarded
-		{"anything.corp.io", true, "*.corp.io"},         // exception on other entry unaffected
+		{"app.plshackme.com", true, "*.plshackme.com"}, // matches, not excepted -> LAN
+		{"public.plshackme.com", false, ""},            // exact exception -> forwarded
+		{"api.dev.plshackme.com", false, ""},           // wildcard exception -> forwarded
+		{"dev.plshackme.com", false, ""},               // apex of "*.dev..." exception -> forwarded
+		{"anything.corp.io", true, "*.corp.io"},        // exception on other entry unaffected
 	}
 	for _, c := range cases {
 		got, ok := r.matchLocked(c.name)

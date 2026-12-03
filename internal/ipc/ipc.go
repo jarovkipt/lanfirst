@@ -18,10 +18,10 @@ func SocketPath() string {
 
 // Command names.
 const (
-	CmdStatus      = "status"
-	CmdEnable      = "enable"
-	CmdDisable     = "disable"
-	CmdReload      = "reload"
+	CmdStatus       = "status"
+	CmdEnable       = "enable"
+	CmdDisable      = "disable"
+	CmdReload       = "reload"
 	CmdAddEntry     = "add_entry"
 	CmdRemoveEntry  = "remove_entry"
 	CmdAddExcept    = "add_except"
