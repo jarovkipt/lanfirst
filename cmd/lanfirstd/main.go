@@ -40,7 +40,7 @@ func main() {
 		log.Fatalf("load config: %v", err)
 	}
 
-	checker := health.New(cfg.Health.Timeout)
+	checker := health.New(cfg.Health.Timeout, cfg.Health.UpAfter)
 	checker.SetTargets(targetsOf(cfg))
 
 	upstream := resolver.DiscoverUpstreams(cfg.Listen, cfg.Upstream)

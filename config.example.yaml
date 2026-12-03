@@ -6,6 +6,8 @@ listen: "127.0.0.1:5354"   # high port so the daemon needs no root; host must be
 health:
   interval: 5s             # how often each internal target is probed
   timeout: 1s              # TCP connect timeout per probe
+  up_after: 2              # after a target goes down, successful probes in a row
+                           # needed before routing returns to it (going down is immediate)
 
 ttl: 1                     # DNS TTL (seconds), applied to internal answers and as the
                            # cap on forwarded public answers; keep low so toggling

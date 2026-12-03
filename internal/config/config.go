@@ -27,6 +27,7 @@ type Entry struct {
 type Health struct {
 	Interval time.Duration `yaml:"interval"`
 	Timeout  time.Duration `yaml:"timeout"`
+	UpAfter  int           `yaml:"up_after"` // consecutive successes before a down target is up again
 }
 
 // Config is the full daemon configuration.
@@ -71,6 +72,9 @@ func (c *Config) applyDefaults() {
 	if c.Health.Timeout == 0 {
 		c.Health.Timeout = time.Second
 	}
+	if c.Health.UpAfter == 0 {
+		c.Health.UpAfter = 2
+	}
 	if c.TTL == 0 {
 		// Low TTL keeps the OS resolver cache short-lived so toggling routing
 		// (and reachability failover) is reflected quickly. It also caps the TTL
@@ -98,6 +102,9 @@ func (c *Config) validate() error {
 	case "127.0.0.1", "0.0.0.0", "":
 	default:
 		return fmt.Errorf("invalid listen %q: host must be 127.0.0.1 (the /etc/resolver files point there)", c.Listen)
+	}
+	if c.Health.UpAfter < 1 {
+		return fmt.Errorf("health.up_after must be at least 1, got %d", c.Health.UpAfter)
 	}
 	for i := range c.Entries {
 		normaliseEntry(&c.Entries[i])
